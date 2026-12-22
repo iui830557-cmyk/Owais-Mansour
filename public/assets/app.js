@@ -281,7 +281,7 @@
         return id ? `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg` : "";
       }
 
-      function buildThumbFallbackChain(source, localCover, placeholder) {
+      function buildThumbFallbackChain(source, localCover, placeholder, ladder) {
         const safeLocal = (u) => typeof normalizeLocalImg === "function" ? normalizeLocalImg(u) : (typeof u === "string" && u && !/^(?:data:|blob:|https?:\/\/|\/\/|\/)/i.test(u) ? "/" + u : u);
         const chain = [];
         const add = (u) => {
@@ -290,9 +290,10 @@
           if (clean && !chain.includes(clean)) chain.push(clean);
         };
         const ytId = extractYouTubeVideoId(source);
+        const steps = Array.isArray(ladder) && ladder.length ? ladder : YOUTUBE_THUMB_FALLBACK_LADDER;
         if (ytId) {
           const enc = encodeURIComponent(ytId);
-          YOUTUBE_THUMB_FALLBACK_LADDER.forEach((step) => add(`https://i.ytimg.com/vi/${enc}/${step}.jpg`));
+          steps.forEach((step) => add(`https://i.ytimg.com/vi/${enc}/${step}.jpg`));
         } else {
           add(source);
         }
@@ -303,7 +304,7 @@
 
       function renderYouTubeThumbImg(opts) {
         const o = opts || {};
-        const chain = buildThumbFallbackChain(o.source || o.src || "", o.localCover || "", o.fallback || "");
+        const chain = buildThumbFallbackChain(o.source || o.src || "", o.localCover || "", o.fallback || "", o.ladder);
         const primary = chain[0] || "";
         const rest = chain.slice(1);
         const isDataUri = typeof primary === "string" && primary.startsWith("data:");
@@ -6298,7 +6299,8 @@ function renderExplanationShowcase() {
       className: `exp-cf-img exp-cf-img--${it.fit || "landscape"}`,
       width: imgW,
       height: imgH,
-      loading: "lazy"
+      loading: "lazy",
+      ladder: isVert ? undefined : ["maxresdefault", "mqdefault"]
     });
     return `
     <article class="exp-cf-card${it.placeholder ? " is-placeholder" : ""}${i === 0 ? " is-active" : ""}" data-exp-slide="${i}" data-exp-id="${escHtml(String(it.id))}" data-exp-route="${escHtml(it.route)}" data-exp-title="${escHtml(it.title)}" data-exp-badge="${escHtml(it.badge)}" data-exp-desc="${escHtml(it.desc)}" data-exp-thumb="${escHtml(it.thumb)}" data-exp-fallback="${escHtml(it.fallback)}" data-exp-fallback-2="${escHtml(it.fallback2 || "")}" data-exp-fit="${escHtml(it.fit || "landscape")}" data-exp-placeholder="${it.placeholder ? "1" : "0"}" role="group" tabindex="${i === 0 ? "0" : "-1"}" aria-label="السلسلة ${i + 1} من ${items.length}: ${escHtml(it.title)}"${i === 0 ? "" : " inert"}>
