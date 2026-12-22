@@ -2681,9 +2681,6 @@
         const route = book.route || `#/book-explanations/${book.id}`;
         const fallback = book.fallbackThumb || demoArt(book.seed || (301 + index), "book");
         const safeLocal = (u) => typeof normalizeLocalImg === "function" ? normalizeLocalImg(u) : (typeof u === "string" && u && !/^(?:data:|blob:|https?:\/\/|\/\/|\/)/i.test(u) ? "/" + u : u);
-        const rawThumb = toYouTubeMqThumb(book.thumb) || fallback;
-        const thumb = safeLocal(rawThumb);
-        const safeFallback = safeLocal(fallback);
         const lessonCount = Array.isArray(book.videos) ? book.videos.length : 0;
         const lessonLabel = book.badge
           ? book.badge
@@ -2696,12 +2693,20 @@
         const fit = book.fit === "vertical" || book.fit === "landscape"
           ? book.fit
           : (showcaseMeta && showcaseMeta.fit === "vertical" ? "vertical" : "landscape");
+        const isVertical = fit === "vertical";
+        const hdThumb = book.thumb && extractYouTubeThumbId(book.thumb) ? toYouTubeHdThumb(book.thumb, isVertical) : book.thumb;
+        const rawThumb = hdThumb || fallback;
+        const thumb = safeLocal(rawThumb);
+        const safeFallback = safeLocal(fallback);
+        const midFallback = book.thumb && extractYouTubeThumbId(book.thumb) ? toYouTubeFallbackThumb(book.thumb, isVertical) : "";
+        const imgW = isVertical ? 1080 : 1280;
+        const imgH = isVertical ? 1920 : 720;
 
         return `
           <div class="series-card-slot series-card-slot--exp reveal" style="transition-delay:${delay}ms">
             <a href="${escHtml(route)}" class="exp-grid-card" aria-label="${escHtml(book.title)}${lessonLabel ? " — " + escHtml(lessonLabel) : ""}">
               <div class="exp-cf-card-inner exp-grid-card-inner">
-                <img class="exp-cf-img exp-cf-img--${escHtml(fit)}" src="${escHtml(thumb)}"${getYouTubeThumbSrcset(thumb) ? ` srcset="${escHtml(getYouTubeThumbSrcset(thumb))}" sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 268px"` : ""} alt="${escHtml(book.title)}" width="320" height="180" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(safeFallback)}">
+                <img class="exp-cf-img exp-cf-img--${escHtml(fit)}" src="${escHtml(thumb)}" alt="${escHtml(book.title)}" width="${imgW}" height="${imgH}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(midFallback || safeFallback)}"${midFallback ? ` data-fallback-src-2="${escHtml(safeFallback)}"` : ""}>
                 <div class="exp-cf-grad" aria-hidden="true"></div>
                 ${lessonLabel ? `<span class="exp-cf-badge">${escHtml(lessonLabel)}</span>` : ""}
                 <div class="exp-cf-overlay">
@@ -4434,15 +4439,16 @@
           : "";
         const baseCover = pl.cover || pl.thumb || fallback;
         const hasCoverVideoId = typeof pl.coverVideoId === "string" && pl.coverVideoId.trim().length > 0;
-        const rawImgSrc = pl.realCover ? pl.realCover : (hasCoverVideoId ? `https://i.ytimg.com/vi_webp/${encodeURIComponent(pl.coverVideoId.trim())}/mqdefault.webp` : baseCover);
-        const imgSrc = toYouTubeMqThumb(rawImgSrc);
-        const imgSrcset = getYouTubeThumbSrcset(imgSrc);
+        const rawImgSrc = pl.realCover ? pl.realCover : (hasCoverVideoId ? `https://i.ytimg.com/vi_webp/${encodeURIComponent(pl.coverVideoId.trim())}/maxresdefault.webp` : baseCover);
+        const isYtThumb = Boolean(extractYouTubeThumbId(rawImgSrc));
+        const imgSrc = isYtThumb ? toYouTubeHdThumb(rawImgSrc, false) : rawImgSrc;
+        const midFallback = isYtThumb ? toYouTubeFallbackThumb(rawImgSrc, false) : "";
         const imgFallback = (pl.realCover || hasCoverVideoId) ? baseCover : fallback;
         return `
           <div class="series-card-slot reveal" style="transition-delay:${delay}ms" data-cat="${escHtml(pl.categoryId)}">
             <a href="${escHtml(route)}" class="series-card">
               <div class="series-card-media">
-                <img src="${escHtml(imgSrc)}"${imgSrcset ? ` srcset="${escHtml(imgSrcset)}" sizes="(max-width: 639px) 100vw, (max-width: 1023px) 50vw, 268px"` : ""} alt="${escHtml(pl.title)}" width="320" height="180" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(imgFallback)}">
+                <img src="${escHtml(imgSrc)}" alt="${escHtml(pl.title)}" width="${isYtThumb ? 1280 : 320}" height="${isYtThumb ? 720 : 180}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(midFallback || imgFallback)}"${midFallback ? ` data-fallback-src-2="${escHtml(imgFallback)}"` : ""}>
                 ${countLabel ? `<span class="series-card-chip">${escHtml(countLabel)}</span>` : ""}
               </div>
               <div class="series-card-body">
@@ -4688,7 +4694,8 @@
               fallbackThumb: p.fallbackThumb,
               title: p.title,
               date: p.date,
-              durationSec: p.durationSec
+              durationSec: p.durationSec,
+              highRes: true
             }, i)).join("")}</div>`
           : isQuestions
             ? `<div class="qa-grid" data-two-row-grid data-grid-kind="qa">${items.map((q, i) => renderQaBubbleCard(q, i)).join("")}</div>`
