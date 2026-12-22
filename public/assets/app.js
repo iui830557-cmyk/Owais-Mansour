@@ -224,36 +224,101 @@
         return out;
       }
 
+      const YOUTUBE_THUMB_FALLBACK_LADDER = ["hqdefault", "mqdefault", "sddefault", "default"];
+
+      function isYouTubeThumbUrl(url) {
+        return typeof url === "string" && /^https:\/\/i\d?\.ytimg\.com\/vi(?:_webp)?\//i.test(url.trim());
+      }
+
       function extractYouTubeThumbId(url) {
         if (typeof url !== "string") return "";
-        const m = url.match(/^https:\/\/i\d?\.ytimg\.com\/vi(?:_webp)?\/([^/?#]+)\//i);
+        const m = url.trim().match(/^https:\/\/i\d?\.ytimg\.com\/vi(?:_webp)?\/([^/?#]+)\//i);
         return m ? m[1] : "";
       }
 
+      function extractYouTubeVideoId(val) {
+        if (typeof val !== "string") return "";
+        const s = val.trim();
+        if (!s) return "";
+        const fromThumb = extractYouTubeThumbId(s);
+        if (fromThumb) return fromThumb;
+        if (/^[A-Za-z0-9_-]{6,15}$/.test(s) && !/^PL/i.test(s)) return s;
+        return "";
+      }
+
+      function getSeriesCoverVideoId(pl) {
+        if (!pl || typeof pl !== "object") return "";
+        const direct = extractYouTubeVideoId(pl.coverVideoId);
+        if (direct) return direct;
+        if (typeof DATA !== "undefined" && Array.isArray(DATA.selectionVideos)) {
+          const firstVid = DATA.selectionVideos.find((v) => v && v.playlistId === pl.id && extractYouTubeVideoId(v.youtubeId || v.video || (v.isReal ? v.id : "")));
+          if (firstVid) return extractYouTubeVideoId(firstVid.youtubeId || firstVid.video || (firstVid.isReal ? firstVid.id : ""));
+        }
+        return extractYouTubeThumbId(pl.realCover || pl.cover || pl.thumb || "");
+      }
+
       function getYouTubeThumbUrl(videoId) {
-        return videoId ? `https://i.ytimg.com/vi_webp/${encodeURIComponent(videoId)}/mqdefault.webp` : "";
+        const id = extractYouTubeVideoId(videoId);
+        return id ? `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg` : "";
       }
 
       function toYouTubeMqThumb(url) {
         const id = extractYouTubeThumbId(url);
-        return id ? `https://i.ytimg.com/vi_webp/${id}/mqdefault.webp` : url;
+        return id ? `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg` : url;
       }
 
-      function getYouTubeThumbSrcset(url) {
-        const id = extractYouTubeThumbId(url);
-        return id ? `https://i.ytimg.com/vi_webp/${id}/mqdefault.webp 320w, https://i.ytimg.com/vi_webp/${id}/hqdefault.webp 480w` : "";
+      function getYouTubeThumbSrcset() {
+        return "";
       }
 
-      function toYouTubeHdThumb(url, isVertical) {
+      function toYouTubeHdThumb(url) {
         const id = extractYouTubeThumbId(url);
-        if (!id) return url;
-        return `https://i.ytimg.com/vi_webp/${id}/${isVertical ? "oar2" : "maxresdefault"}.webp`;
+        return id ? `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg` : url;
       }
 
-      function toYouTubeFallbackThumb(url, isVertical) {
+      function toYouTubeFallbackThumb(url) {
         const id = extractYouTubeThumbId(url);
-        if (!id) return "";
-        return `https://i.ytimg.com/vi_webp/${id}/${isVertical ? "maxresdefault" : "sddefault"}.webp`;
+        return id ? `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg` : "";
+      }
+
+      function buildThumbFallbackChain(source, localCover, placeholder) {
+        const safeLocal = (u) => typeof normalizeLocalImg === "function" ? normalizeLocalImg(u) : (typeof u === "string" && u && !/^(?:data:|blob:|https?:\/\/|\/\/|\/)/i.test(u) ? "/" + u : u);
+        const chain = [];
+        const add = (u) => {
+          if (!u || typeof u !== "string") return;
+          const clean = safeLocal(u.trim());
+          if (clean && !chain.includes(clean)) chain.push(clean);
+        };
+        const ytId = extractYouTubeVideoId(source);
+        if (ytId) {
+          const enc = encodeURIComponent(ytId);
+          YOUTUBE_THUMB_FALLBACK_LADDER.forEach((step) => add(`https://i.ytimg.com/vi/${enc}/${step}.jpg`));
+        } else {
+          add(source);
+        }
+        if (localCover) add(localCover);
+        if (placeholder) add(placeholder);
+        return chain;
+      }
+
+      function renderYouTubeThumbImg(opts) {
+        const o = opts || {};
+        const chain = buildThumbFallbackChain(o.source || o.src || "", o.localCover || "", o.fallback || "");
+        const primary = chain[0] || "";
+        const rest = chain.slice(1);
+        const isDataUri = typeof primary === "string" && primary.startsWith("data:");
+        const clsAttr = o.className ? ` class="${escHtml(o.className)}"` : "";
+        const styleAttr = o.style ? ` style="${escHtml(o.style)}"` : "";
+        const w = o.width || 480;
+        const h = o.height || 270;
+        const loading = o.loading === "eager" ? "eager" : "lazy";
+        const useLazySwap = loading === "lazy" && !isDataUri && o.useDataSrc !== false;
+        const srcAttr = useLazySwap
+          ? `src="${LAZY_IMG_PX}" data-src="${escHtml(primary)}"`
+          : `src="${escHtml(primary)}"`;
+        const chainAttr = rest.length ? ` data-fallback-chain="${escHtml(JSON.stringify(rest))}"` : "";
+        const fbAttr = rest.length ? ` data-fallback-src="${escHtml(rest[0])}"` : "";
+        return `<img${clsAttr} ${srcAttr} alt="${escHtml(o.alt || "")}" width="${escHtml(String(w))}" height="${escHtml(String(h))}" loading="${loading}" decoding="async" referrerpolicy="no-referrer"${styleAttr}${chainAttr}${fbAttr}>`;
       }
 
       const khutbaPlaceholderExcerpt = "الحمد لله رب العالمين، والصلاة والسلام على نبينا محمد وعلى آله وصحبه أجمعين. نتناول في خطبة هذا اليوم موضوعًا مهمًّا من موضوعات حياتنا، ونسأل الله أن ينفعنا بما نسمع...";
@@ -969,8 +1034,8 @@
           channel: "Owais Mansour",
           url: "https://www.youtube.com/playlist?list=PLZ6gN_bGkG5LeYQBYI5TkIzeUPMJ6XMQR",
           videos: [
-            { order: 1, videoId: "3ym9Awqw_Do", isShort: true, title: 'الذين هم عن صلاتهم ساهون " سورة الماعون "', publishedAt: "2023-11-29T14:25:36+00:00", thumbnail: "https://i.ytimg.com/vi_webp/3ym9Awqw_Do/mqdefault.webp" },
-            { order: 2, videoId: "NShN3EeTRhQ", isShort: true, title: 'آية الكرسي " سيدة آيات القرآن "', publishedAt: "2023-12-17T16:27:14+00:00", thumbnail: "https://i.ytimg.com/vi_webp/NShN3EeTRhQ/mqdefault.webp" }
+            { order: 1, videoId: "3ym9Awqw_Do", isShort: true, title: 'الذين هم عن صلاتهم ساهون " سورة الماعون "', publishedAt: "2023-11-29T14:25:36+00:00", thumbnail: "https://i.ytimg.com/vi/3ym9Awqw_Do/hqdefault.jpg" },
+            { order: 2, videoId: "NShN3EeTRhQ", isShort: true, title: 'آية الكرسي " سيدة آيات القرآن "', publishedAt: "2023-12-17T16:27:14+00:00", thumbnail: "https://i.ytimg.com/vi/NShN3EeTRhQ/hqdefault.jpg" }
           ]
         };
         const ALSHAFEI_PLAYLIST = {
@@ -979,10 +1044,10 @@
           channel: "Owais Mansour",
           url: "https://www.youtube.com/playlist?list=PLZ6gN_bGkG5KwopQVVTK9LDHTU5Uw--BT",
           videos: [
-            { order: 1, videoId: "_vr243ppBpU", title: "سيرة الامام الشافعى", publishedAt: "2023-04-04T10:25:16+00:00", thumbnail: "https://i.ytimg.com/vi_webp/_vr243ppBpU/mqdefault.webp" },
-            { order: 2, videoId: "2z93-3KVANA", title: "الإمام الشافعى", publishedAt: "2023-04-08T13:39:24+00:00", thumbnail: "https://i.ytimg.com/vi_webp/2z93-3KVANA/mqdefault.webp" },
-            { order: 3, videoId: "xKDPlMzpDME", title: "سيرة الإمام الشافعى", publishedAt: "2023-04-08T13:40:10+00:00", thumbnail: "https://i.ytimg.com/vi_webp/xKDPlMzpDME/mqdefault.webp" },
-            { order: 4, videoId: "WVbdLDay2SE", title: "مناظرات الإمام الشافعى", publishedAt: "2023-04-09T11:05:31+00:00", thumbnail: "https://i.ytimg.com/vi_webp/WVbdLDay2SE/mqdefault.webp" }
+            { order: 1, videoId: "_vr243ppBpU", title: "سيرة الامام الشافعى", publishedAt: "2023-04-04T10:25:16+00:00", thumbnail: "https://i.ytimg.com/vi/_vr243ppBpU/hqdefault.jpg" },
+            { order: 2, videoId: "2z93-3KVANA", title: "الإمام الشافعى", publishedAt: "2023-04-08T13:39:24+00:00", thumbnail: "https://i.ytimg.com/vi/2z93-3KVANA/hqdefault.jpg" },
+            { order: 3, videoId: "xKDPlMzpDME", title: "سيرة الإمام الشافعى", publishedAt: "2023-04-08T13:40:10+00:00", thumbnail: "https://i.ytimg.com/vi/xKDPlMzpDME/hqdefault.jpg" },
+            { order: 4, videoId: "WVbdLDay2SE", title: "مناظرات الإمام الشافعى", publishedAt: "2023-04-09T11:05:31+00:00", thumbnail: "https://i.ytimg.com/vi/WVbdLDay2SE/hqdefault.jpg" }
           ]
         };
         const REHLA_ALNABI_PLAYLIST = {
@@ -992,13 +1057,13 @@
           channel: "Owais Mansour",
           url: "https://www.youtube.com/playlist?list=PLZ6gN_bGkG5Ku8D7ev7qjxgRcOjIR6k75",
           videos: [
-            { order: 1, videoId: "2qTlSyDMsys", title: "وصلاة فى مسجدى هذا ب الف صلاة فيما سواه", publishedAt: "2021-12-17T16:19:35+00:00", thumbnail: "https://i.ytimg.com/vi_webp/2qTlSyDMsys/mqdefault.webp" },
-            { order: 2, videoId: "WXYFYUIet7Q", title: "نبينا الاكرم صلى الله عليه وسلم", publishedAt: "2021-12-17T17:17:13+00:00", thumbnail: "https://i.ytimg.com/vi_webp/WXYFYUIet7Q/mqdefault.webp" },
-            { order: 3, videoId: "36431NGboh0", title: "ثلاث جمادات تنتقل من دنيانا الى الجنه منهم جبل احد", publishedAt: "2021-12-18T10:06:28+00:00", thumbnail: "https://i.ytimg.com/vi_webp/36431NGboh0/mqdefault.webp" },
-            { order: 4, videoId: "X3i7_3PzpaI", title: "ركعتين فى قباء كعمره", publishedAt: "2021-12-18T04:24:38+00:00", thumbnail: "https://i.ytimg.com/vi_webp/X3i7_3PzpaI/mqdefault.webp" },
-            { order: 5, videoId: "hqndqkKKpTw", title: "انا اول شافع صلى الله عليه وسلم", publishedAt: "2021-12-23T14:27:41+00:00", thumbnail: "https://i.ytimg.com/vi_webp/hqndqkKKpTw/mqdefault.webp" },
-            { order: 6, videoId: "vA7AVQSSX70", title: "الرسول هيتجوز السيده مريم واسيه امراة فرعون ؟؟؟؟؟؟.", publishedAt: "2022-01-18T17:14:41+00:00", thumbnail: "https://i.ytimg.com/vi_webp/vA7AVQSSX70/mqdefault.webp" },
-            { order: 7, videoId: "8ItctDlZuwE", title: "اشتاق الينا رسول الله!!!!!", publishedAt: "2022-02-09T05:25:46+00:00", thumbnail: "https://i.ytimg.com/vi_webp/8ItctDlZuwE/mqdefault.webp" }
+            { order: 1, videoId: "2qTlSyDMsys", title: "وصلاة فى مسجدى هذا ب الف صلاة فيما سواه", publishedAt: "2021-12-17T16:19:35+00:00", thumbnail: "https://i.ytimg.com/vi/2qTlSyDMsys/hqdefault.jpg" },
+            { order: 2, videoId: "WXYFYUIet7Q", title: "نبينا الاكرم صلى الله عليه وسلم", publishedAt: "2021-12-17T17:17:13+00:00", thumbnail: "https://i.ytimg.com/vi/WXYFYUIet7Q/hqdefault.jpg" },
+            { order: 3, videoId: "36431NGboh0", title: "ثلاث جمادات تنتقل من دنيانا الى الجنه منهم جبل احد", publishedAt: "2021-12-18T10:06:28+00:00", thumbnail: "https://i.ytimg.com/vi/36431NGboh0/hqdefault.jpg" },
+            { order: 4, videoId: "X3i7_3PzpaI", title: "ركعتين فى قباء كعمره", publishedAt: "2021-12-18T04:24:38+00:00", thumbnail: "https://i.ytimg.com/vi/X3i7_3PzpaI/hqdefault.jpg" },
+            { order: 5, videoId: "hqndqkKKpTw", title: "انا اول شافع صلى الله عليه وسلم", publishedAt: "2021-12-23T14:27:41+00:00", thumbnail: "https://i.ytimg.com/vi/hqndqkKKpTw/hqdefault.jpg" },
+            { order: 6, videoId: "vA7AVQSSX70", title: "الرسول هيتجوز السيده مريم واسيه امراة فرعون ؟؟؟؟؟؟.", publishedAt: "2022-01-18T17:14:41+00:00", thumbnail: "https://i.ytimg.com/vi/vA7AVQSSX70/hqdefault.jpg" },
+            { order: 7, videoId: "8ItctDlZuwE", title: "اشتاق الينا رسول الله!!!!!", publishedAt: "2022-02-09T05:25:46+00:00", thumbnail: "https://i.ytimg.com/vi/8ItctDlZuwE/hqdefault.jpg" }
           ]
         };
         const BEDAYAT_ALWAHY_PLAYLIST = {
@@ -1008,11 +1073,11 @@
           channel: "Owais Mansour",
           url: "https://www.youtube.com/playlist?list=PLZ6gN_bGkG5JiSiKCuOErClclky0zjiHM",
           videos: [
-            { order: 1, videoId: "EyhHF4JgNtM", title: "اول ما بدئ به رسول الله من الوحى", publishedAt: "2021-12-20T18:16:01+00:00", thumbnail: "https://i.ytimg.com/vi_webp/EyhHF4JgNtM/mqdefault.webp" },
-            { order: 2, videoId: "1e32VRAn-TU", title: "حول الكعبه ٣٦٠ صنما ماذا فعل الرسول بهم", publishedAt: "2021-12-21T05:37:14+00:00", thumbnail: "https://i.ytimg.com/vi_webp/1e32VRAn-TU/mqdefault.webp" },
-            { order: 3, videoId: "mStsZy8ViW0", title: "اول ايه جعلت نبينا الاكرم صلى الله عليه وسلم نبيا ؟؟", publishedAt: "2021-12-22T11:26:38+00:00", thumbnail: "https://i.ytimg.com/vi_webp/mStsZy8ViW0/mqdefault.webp" },
-            { order: 4, videoId: "t7znwEiZZGc", title: "تفاصيل مهمه حول الكعبه", publishedAt: "2021-12-21T20:36:09+00:00", thumbnail: "https://i.ytimg.com/vi_webp/t7znwEiZZGc/mqdefault.webp" },
-            { order: 5, videoId: "ZVyBkUnVvdw", title: "الاتفاق على قتل محمد فى حجر الكعبه !!!؟؟؟", publishedAt: "2022-01-23T18:48:45+00:00", thumbnail: "https://i.ytimg.com/vi_webp/ZVyBkUnVvdw/mqdefault.webp" }
+            { order: 1, videoId: "EyhHF4JgNtM", title: "اول ما بدئ به رسول الله من الوحى", publishedAt: "2021-12-20T18:16:01+00:00", thumbnail: "https://i.ytimg.com/vi/EyhHF4JgNtM/hqdefault.jpg" },
+            { order: 2, videoId: "1e32VRAn-TU", title: "حول الكعبه ٣٦٠ صنما ماذا فعل الرسول بهم", publishedAt: "2021-12-21T05:37:14+00:00", thumbnail: "https://i.ytimg.com/vi/1e32VRAn-TU/hqdefault.jpg" },
+            { order: 3, videoId: "mStsZy8ViW0", title: "اول ايه جعلت نبينا الاكرم صلى الله عليه وسلم نبيا ؟؟", publishedAt: "2021-12-22T11:26:38+00:00", thumbnail: "https://i.ytimg.com/vi/mStsZy8ViW0/hqdefault.jpg" },
+            { order: 4, videoId: "t7znwEiZZGc", title: "تفاصيل مهمه حول الكعبه", publishedAt: "2021-12-21T20:36:09+00:00", thumbnail: "https://i.ytimg.com/vi/t7znwEiZZGc/hqdefault.jpg" },
+            { order: 5, videoId: "ZVyBkUnVvdw", title: "الاتفاق على قتل محمد فى حجر الكعبه !!!؟؟؟", publishedAt: "2022-01-23T18:48:45+00:00", thumbnail: "https://i.ytimg.com/vi/ZVyBkUnVvdw/hqdefault.jpg" }
           ]
         };
         const A3MAL_ALNAR_PLAYLIST = {
@@ -1021,9 +1086,9 @@
           channel: "Owais Mansour",
           url: "https://www.youtube.com/playlist?list=PLZ6gN_bGkG5J3TIJqVQBCHI_CJu9nudJT",
           videos: [
-            { order: 1, videoId: "K9yhTvfoSUw", title: "اعمال تدخل النار", publishedAt: "2022-12-18T14:04:09+00:00", thumbnail: "https://i.ytimg.com/vi_webp/K9yhTvfoSUw/mqdefault.webp" },
-            { order: 2, videoId: "DSykbC7-f3s", title: "اعمال تدخل النار الجزء الثاني", publishedAt: "2022-12-20T10:24:07+00:00", thumbnail: "https://i.ytimg.com/vi_webp/DSykbC7-f3s/mqdefault.webp" },
-            { order: 3, videoId: "XiE2sQn_c34", title: "اعمال تدخل النار الجزء الثالث", publishedAt: "2022-12-21T08:57:29+00:00", thumbnail: "https://i.ytimg.com/vi_webp/XiE2sQn_c34/mqdefault.webp" }
+            { order: 1, videoId: "K9yhTvfoSUw", title: "اعمال تدخل النار", publishedAt: "2022-12-18T14:04:09+00:00", thumbnail: "https://i.ytimg.com/vi/K9yhTvfoSUw/hqdefault.jpg" },
+            { order: 2, videoId: "DSykbC7-f3s", title: "اعمال تدخل النار الجزء الثاني", publishedAt: "2022-12-20T10:24:07+00:00", thumbnail: "https://i.ytimg.com/vi/DSykbC7-f3s/hqdefault.jpg" },
+            { order: 3, videoId: "XiE2sQn_c34", title: "اعمال تدخل النار الجزء الثالث", publishedAt: "2022-12-21T08:57:29+00:00", thumbnail: "https://i.ytimg.com/vi/XiE2sQn_c34/hqdefault.jpg" }
           ]
         };
         const A3MAL_ALJANNA_PLAYLIST = {
@@ -1032,8 +1097,8 @@
           channel: "Owais Mansour",
           url: "https://www.youtube.com/playlist?list=PLZ6gN_bGkG5Jafz-hRFjZ2RFTZRJyc564",
           videos: [
-            { order: 1, videoId: "qLKY_Hd6aTQ", title: "اعمال تدخل الجنة الجزء الاول", publishedAt: "2022-12-13T09:33:39+00:00", thumbnail: "https://i.ytimg.com/vi_webp/qLKY_Hd6aTQ/mqdefault.webp" },
-            { order: 2, videoId: "7ppL3YG3i2c", title: "اعمال تدخل الجنة الجزء الثاني", publishedAt: "2022-12-14T12:06:12+00:00", thumbnail: "https://i.ytimg.com/vi_webp/7ppL3YG3i2c/mqdefault.webp" }
+            { order: 1, videoId: "qLKY_Hd6aTQ", title: "اعمال تدخل الجنة الجزء الاول", publishedAt: "2022-12-13T09:33:39+00:00", thumbnail: "https://i.ytimg.com/vi/qLKY_Hd6aTQ/hqdefault.jpg" },
+            { order: 2, videoId: "7ppL3YG3i2c", title: "اعمال تدخل الجنة الجزء الثاني", publishedAt: "2022-12-14T12:06:12+00:00", thumbnail: "https://i.ytimg.com/vi/7ppL3YG3i2c/hqdefault.jpg" }
           ]
         };
         const UMMAHAT_PLAYLIST = {
@@ -1042,20 +1107,20 @@
           channel: "Owais Mansour",
           url: "https://www.youtube.com/playlist?list=PLZ6gN_bGkG5LHzci8vqrdXM3r77Hh2MF7",
           videos: [
-            { order: 1,  videoId: "YnbO2WUzATM", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-06T15:57:51+00:00", thumbnail: "https://i.ytimg.com/vi_webp/YnbO2WUzATM/mqdefault.webp" },
-            { order: 2,  videoId: "a5vJpIcidvM", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-04T12:42:39+00:00", thumbnail: "https://i.ytimg.com/vi_webp/a5vJpIcidvM/mqdefault.webp" },
-            { order: 3,  videoId: "JdYc4-VEAh4", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-07T09:22:36+00:00", thumbnail: "https://i.ytimg.com/vi_webp/JdYc4-VEAh4/mqdefault.webp" },
-            { order: 4,  videoId: "aw3UuzDWI7c", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-08T10:03:27+00:00", thumbnail: "https://i.ytimg.com/vi_webp/aw3UuzDWI7c/mqdefault.webp" },
-            { order: 5,  videoId: "oi130mOzdAg", title: "ام حبيبه رضي الله عنها", publishedAt: "2023-05-03T14:05:47+00:00", thumbnail: "https://i.ytimg.com/vi_webp/oi130mOzdAg/mqdefault.webp" },
-            { order: 6,  videoId: "S1fKLc-ua5Y", title: "صفية بنت حى رضى الله عنها", publishedAt: "2023-05-02T10:10:05+00:00", thumbnail: "https://i.ytimg.com/vi_webp/S1fKLc-ua5Y/mqdefault.webp" },
-            { order: 7,  videoId: "HUmFT1pVcp8", title: "جويرية بنت الحارث رضى الله عنها", publishedAt: "2023-05-01T16:34:43+00:00", thumbnail: "https://i.ytimg.com/vi_webp/HUmFT1pVcp8/mqdefault.webp" },
-            { order: 8,  videoId: "TByMnj6X2rQ", title: "زينب بنت جحش رضى الله عنها", publishedAt: "2023-04-30T10:46:33+00:00", thumbnail: "https://i.ytimg.com/vi_webp/TByMnj6X2rQ/mqdefault.webp" },
-            { order: 9,  videoId: "E2cPsGJRgjg", title: "ام سلمه رضى الله عنها", publishedAt: "2023-04-30T10:45:43+00:00", thumbnail: "https://i.ytimg.com/vi_webp/E2cPsGJRgjg/mqdefault.webp" },
-            { order: 10, videoId: "0EcWn-SU8M4", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-10T11:39:36+00:00", thumbnail: "https://i.ytimg.com/vi_webp/0EcWn-SU8M4/mqdefault.webp" },
-            { order: 11, videoId: "fkbOkt0YfEU", title: "ريحانة بنت زيد رضى الله عنها", publishedAt: "2023-05-14T12:47:10+00:00", thumbnail: "https://i.ytimg.com/vi_webp/fkbOkt0YfEU/mqdefault.webp" },
-            { order: 12, videoId: "PUsPX5ku_eU", title: "ميمونه بنت الحارث", publishedAt: "2023-05-11T08:36:01+00:00", thumbnail: "https://i.ytimg.com/vi_webp/PUsPX5ku_eU/mqdefault.webp" },
-            { order: 13, videoId: "z_n5Kz3tiyA", title: "ريحانه بنت زيد رضى الله عنها", publishedAt: "2023-05-16T02:19:54+00:00", thumbnail: "https://i.ytimg.com/vi_webp/z_n5Kz3tiyA/mqdefault.webp" },
-            { order: 14, videoId: "VH4Y7r2uvnY", title: "ماريه بنت شمعون ام المؤمنين رضي الله عنها", publishedAt: "2023-05-18T09:04:00+00:00", thumbnail: "https://i.ytimg.com/vi_webp/VH4Y7r2uvnY/mqdefault.webp" }
+            { order: 1,  videoId: "YnbO2WUzATM", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-06T15:57:51+00:00", thumbnail: "https://i.ytimg.com/vi/YnbO2WUzATM/hqdefault.jpg" },
+            { order: 2,  videoId: "a5vJpIcidvM", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-04T12:42:39+00:00", thumbnail: "https://i.ytimg.com/vi/a5vJpIcidvM/hqdefault.jpg" },
+            { order: 3,  videoId: "JdYc4-VEAh4", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-07T09:22:36+00:00", thumbnail: "https://i.ytimg.com/vi/JdYc4-VEAh4/hqdefault.jpg" },
+            { order: 4,  videoId: "aw3UuzDWI7c", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-08T10:03:27+00:00", thumbnail: "https://i.ytimg.com/vi/aw3UuzDWI7c/hqdefault.jpg" },
+            { order: 5,  videoId: "oi130mOzdAg", title: "ام حبيبه رضي الله عنها", publishedAt: "2023-05-03T14:05:47+00:00", thumbnail: "https://i.ytimg.com/vi/oi130mOzdAg/hqdefault.jpg" },
+            { order: 6,  videoId: "S1fKLc-ua5Y", title: "صفية بنت حى رضى الله عنها", publishedAt: "2023-05-02T10:10:05+00:00", thumbnail: "https://i.ytimg.com/vi/S1fKLc-ua5Y/hqdefault.jpg" },
+            { order: 7,  videoId: "HUmFT1pVcp8", title: "جويرية بنت الحارث رضى الله عنها", publishedAt: "2023-05-01T16:34:43+00:00", thumbnail: "https://i.ytimg.com/vi/HUmFT1pVcp8/hqdefault.jpg" },
+            { order: 8,  videoId: "TByMnj6X2rQ", title: "زينب بنت جحش رضى الله عنها", publishedAt: "2023-04-30T10:46:33+00:00", thumbnail: "https://i.ytimg.com/vi/TByMnj6X2rQ/hqdefault.jpg" },
+            { order: 9,  videoId: "E2cPsGJRgjg", title: "ام سلمه رضى الله عنها", publishedAt: "2023-04-30T10:45:43+00:00", thumbnail: "https://i.ytimg.com/vi/E2cPsGJRgjg/hqdefault.jpg" },
+            { order: 10, videoId: "0EcWn-SU8M4", title: "عائشة بنت ابى بكر رضي الله عنها", publishedAt: "2023-05-10T11:39:36+00:00", thumbnail: "https://i.ytimg.com/vi/0EcWn-SU8M4/hqdefault.jpg" },
+            { order: 11, videoId: "fkbOkt0YfEU", title: "ريحانة بنت زيد رضى الله عنها", publishedAt: "2023-05-14T12:47:10+00:00", thumbnail: "https://i.ytimg.com/vi/fkbOkt0YfEU/hqdefault.jpg" },
+            { order: 12, videoId: "PUsPX5ku_eU", title: "ميمونه بنت الحارث", publishedAt: "2023-05-11T08:36:01+00:00", thumbnail: "https://i.ytimg.com/vi/PUsPX5ku_eU/hqdefault.jpg" },
+            { order: 13, videoId: "z_n5Kz3tiyA", title: "ريحانه بنت زيد رضى الله عنها", publishedAt: "2023-05-16T02:19:54+00:00", thumbnail: "https://i.ytimg.com/vi/z_n5Kz3tiyA/hqdefault.jpg" },
+            { order: 14, videoId: "VH4Y7r2uvnY", title: "ماريه بنت شمعون ام المؤمنين رضي الله عنها", publishedAt: "2023-05-18T09:04:00+00:00", thumbnail: "https://i.ytimg.com/vi/VH4Y7r2uvnY/hqdefault.jpg" }
           ]
         };
         const UMRAH_PLAYLIST = {
@@ -1065,12 +1130,12 @@
           channel: "Owais Mansour",
           url: "https://www.youtube.com/playlist?list=PLZ6gN_bGkG5Llnx_m-1UIvWieeyepx3nO",
           videos: [
-            { order: 1, videoId: "4yRI_I4I1y8", title: "ما هو اساس السعى بين الصفا والمروه", duration: "6:54", publishedAt: "2021-12-19T22:50:29+00:00", thumbnail: "https://i.ytimg.com/vi_webp/4yRI_I4I1y8/mqdefault.webp" },
-            { order: 2, videoId: "B-rsphLAqMc", title: "الاحرام والطواف", duration: "5:08", publishedAt: "2021-12-19T17:13:13+00:00", thumbnail: "https://i.ytimg.com/vi_webp/B-rsphLAqMc/mqdefault.webp" },
-            { order: 3, videoId: "HXY9kmzqADo", title: "العمرة تنفى الفقر", duration: "4:49", publishedAt: "2021-12-19T01:54:10+00:00", thumbnail: "https://i.ytimg.com/vi_webp/HXY9kmzqADo/mqdefault.webp" },
-            { order: 4, videoId: "DySCiFMQ5X4", title: "اول من اعتمر فى الاسلام وعدد عمرات الرسول صلى الله عليه وسلم", duration: "2:44", publishedAt: "2021-12-18T15:58:26+00:00", thumbnail: "https://i.ytimg.com/vi_webp/DySCiFMQ5X4/mqdefault.webp" },
-            { order: 5, videoId: "X3i7_3PzpaI", title: "ركعتين فى قباء كعمره", duration: "2:10", publishedAt: "2021-12-18T04:24:38+00:00", thumbnail: "https://i.ytimg.com/vi_webp/X3i7_3PzpaI/mqdefault.webp" },
-            { order: 6, videoId: "t7znwEiZZGc", title: "تفاصيل مهمه حول الكعبه", duration: "8:35", publishedAt: "2021-12-21T20:36:09+00:00", thumbnail: "https://i.ytimg.com/vi_webp/t7znwEiZZGc/mqdefault.webp" }
+            { order: 1, videoId: "4yRI_I4I1y8", title: "ما هو اساس السعى بين الصفا والمروه", duration: "6:54", publishedAt: "2021-12-19T22:50:29+00:00", thumbnail: "https://i.ytimg.com/vi/4yRI_I4I1y8/hqdefault.jpg" },
+            { order: 2, videoId: "B-rsphLAqMc", title: "الاحرام والطواف", duration: "5:08", publishedAt: "2021-12-19T17:13:13+00:00", thumbnail: "https://i.ytimg.com/vi/B-rsphLAqMc/hqdefault.jpg" },
+            { order: 3, videoId: "HXY9kmzqADo", title: "العمرة تنفى الفقر", duration: "4:49", publishedAt: "2021-12-19T01:54:10+00:00", thumbnail: "https://i.ytimg.com/vi/HXY9kmzqADo/hqdefault.jpg" },
+            { order: 4, videoId: "DySCiFMQ5X4", title: "اول من اعتمر فى الاسلام وعدد عمرات الرسول صلى الله عليه وسلم", duration: "2:44", publishedAt: "2021-12-18T15:58:26+00:00", thumbnail: "https://i.ytimg.com/vi/DySCiFMQ5X4/hqdefault.jpg" },
+            { order: 5, videoId: "X3i7_3PzpaI", title: "ركعتين فى قباء كعمره", duration: "2:10", publishedAt: "2021-12-18T04:24:38+00:00", thumbnail: "https://i.ytimg.com/vi/X3i7_3PzpaI/hqdefault.jpg" },
+            { order: 6, videoId: "t7znwEiZZGc", title: "تفاصيل مهمه حول الكعبه", duration: "8:35", publishedAt: "2021-12-21T20:36:09+00:00", thumbnail: "https://i.ytimg.com/vi/t7znwEiZZGc/hqdefault.jpg" }
           ]
         };
         const STATIC_PLAYLISTS_BY_ID = { 1: UMMAHAT_PLAYLIST, 2: A3MAL_ALNAR_PLAYLIST, 3: BEDAYAT_ALWAHY_PLAYLIST, 4: REHLA_ALNABI_PLAYLIST, 5: UMRAH_PLAYLIST, 6: A3MAL_ALJANNA_PLAYLIST, 7: ALSHAFEI_PLAYLIST, 8: TILAWAT_PLAYLIST };
@@ -1586,19 +1651,68 @@
       }
 
       function renderMediaImg(src, fallbackSrc, alt, sizes) {
-        const actual = src || fallbackSrc;
-        const isDataUri = typeof actual === "string" && actual.startsWith("data:");
-        const ytSrcset = getYouTubeThumbSrcset(actual);
-        const effSizes = sizes || "(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 268px";
-        const dimAttrs = ' width="320" height="180"';
-        const srcAttrs = isDataUri
-          ? `src="${escHtml(actual)}"`
-          : `src="${LAZY_IMG_PX}" data-src="${escHtml(actual)}"${ytSrcset ? ` data-srcset="${escHtml(ytSrcset)}" data-sizes="${escHtml(effSizes)}"` : ""}`;
-        return `<img ${srcAttrs} alt="${escHtml(alt)}"${dimAttrs} loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(fallbackSrc)}">`;
+        return renderYouTubeThumbImg({
+          source: src || fallbackSrc,
+          fallback: fallbackSrc,
+          alt,
+          width: 480,
+          height: 270,
+          loading: "lazy"
+        });
       }
 
       function bindImageFallbacks(root) {
-        const handleFallback = (img) => {
+        if (!root || !root.querySelectorAll) return;
+        const advanceFallback = (img) => {
+          const curSrc = img.currentSrc || img.getAttribute("src") || "";
+          const rawChain = img.getAttribute("data-fallback-chain");
+          if (rawChain) {
+            try {
+              const chain = JSON.parse(rawChain);
+              if (Array.isArray(chain)) {
+                while (chain.length && chain[0] === curSrc) chain.shift();
+                if (chain.length) {
+                  const nextUrl = chain.shift();
+                  if (chain.length) {
+                    img.setAttribute("data-fallback-chain", JSON.stringify(chain));
+                    img.setAttribute("data-fallback-src", chain[0]);
+                  } else {
+                    img.removeAttribute("data-fallback-chain");
+                    img.removeAttribute("data-fallback-src");
+                  }
+                  img.removeAttribute("srcset");
+                  img.removeAttribute("sizes");
+                  img.removeAttribute("data-srcset");
+                  img.removeAttribute("data-sizes");
+                  img.removeAttribute("data-src");
+                  img.src = nextUrl;
+                  return;
+                }
+                img.removeAttribute("data-fallback-chain");
+              }
+            } catch {
+              img.removeAttribute("data-fallback-chain");
+            }
+          }
+          const ytId = extractYouTubeThumbId(curSrc);
+          if (ytId) {
+            const m = curSrc.match(/\/([a-z0-9_]+)\.(webp|jpg)(?:[?#].*)?$/i);
+            const curStep = m ? m[1].toLowerCase() : "";
+            const stepIdx = YOUTUBE_THUMB_FALLBACK_LADDER.indexOf(curStep);
+            const nextIdx = stepIdx >= 0 ? stepIdx + 1 : 0;
+            if (nextIdx < YOUTUBE_THUMB_FALLBACK_LADDER.length) {
+              const nextUrl = `https://i.ytimg.com/vi/${encodeURIComponent(ytId)}/${YOUTUBE_THUMB_FALLBACK_LADDER[nextIdx]}.jpg`;
+              if (nextUrl !== curSrc) {
+                img.removeAttribute("srcset");
+                img.removeAttribute("sizes");
+                img.removeAttribute("data-srcset");
+                img.removeAttribute("data-sizes");
+                img.removeAttribute("data-src");
+                img.src = nextUrl;
+                return;
+              }
+            }
+          }
           const fallbackSrc = img.getAttribute("data-fallback-src");
           if (fallbackSrc) {
             const fallbackSrc2 = img.getAttribute("data-fallback-src-2");
@@ -1610,8 +1724,13 @@
             }
             img.removeAttribute("srcset");
             img.removeAttribute("sizes");
-            img.src = fallbackSrc;
-            return;
+            img.removeAttribute("data-srcset");
+            img.removeAttribute("data-sizes");
+            img.removeAttribute("data-src");
+            if (fallbackSrc !== curSrc) {
+              img.src = fallbackSrc;
+              return;
+            }
           }
           const kind = img.getAttribute("data-ph-kind");
           if (kind === "brand") {
@@ -1644,14 +1763,30 @@
           }
         };
 
-        root.querySelectorAll("img[data-fallback-src], img[data-ph-kind]").forEach((img) => {
+        const checkPlaceholderLoad = (img) => {
+          if (img.hasAttribute("data-src")) return;
+          const curSrc = img.currentSrc || img.getAttribute("src") || "";
+          if (!curSrc || curSrc === LAZY_IMG_PX) return;
+          if (isYouTubeThumbUrl(curSrc) && img.naturalWidth > 0 && img.naturalWidth <= 120) {
+            advanceFallback(img);
+          }
+        };
+
+        root.querySelectorAll("img[data-fallback-chain], img[data-fallback-src], img[data-ph-kind]").forEach((img) => {
           if (img.dataset.fallbackBound) return;
           img.dataset.fallbackBound = "1";
-          if (img.complete && img.naturalWidth === 0) {
-            handleFallback(img);
-            return;
+          img.addEventListener("error", () => {
+            if (img.hasAttribute("data-src") && (img.getAttribute("src") === LAZY_IMG_PX)) return;
+            advanceFallback(img);
+          });
+          img.addEventListener("load", () => checkPlaceholderLoad(img));
+          if (!img.hasAttribute("data-src") && img.complete) {
+            if (img.naturalWidth === 0) {
+              advanceFallback(img);
+            } else {
+              checkPlaceholderLoad(img);
+            }
           }
-          img.addEventListener("error", () => handleFallback(img), { once: true });
         });
         bindCoverFallbacks(root);
         observeLazyImages(root);
@@ -1662,9 +1797,16 @@
         const safeTitle = escHtml(title || "فيديو");
         const posterFallback = demoArt(seed || 1, "video");
         const rawPosterSrc = customPoster || (videoId ? getYouTubeThumbUrl(videoId) : posterFallback);
-        const posterSrc = customPoster ? rawPosterSrc : (useMqThumb ? toYouTubeMqThumb(rawPosterSrc) : rawPosterSrc);
-        const posterSrcset = getYouTubeThumbSrcset(posterSrc);
-        const posterDimAttrs = ' width="320" height="180"';
+        const posterImgHtml = renderYouTubeThumbImg({
+          source: rawPosterSrc,
+          fallback: posterFallback,
+          alt: title || "فيديو",
+          width: 480,
+          height: 270,
+          loading: "lazy",
+          useDataSrc: !customPoster,
+          style: isShort ? "object-fit:contain;object-position:center;background:#3E2A1E;" : ""
+        });
         const demoPill = videoId
           ? ""
           : `<span class="video-demo-pill">${ICONS.clock}<span>فيديو تجريبي</span></span>`;
@@ -1675,7 +1817,7 @@
         const boxHtml = `
           <div class="${cls}" ${dataAttr} data-video-title="${safeTitle}">
             <button type="button" class="video-thumb-btn" aria-label="تشغيل ${safeTitle}">
-              <img ${customPoster || (typeof posterSrc === "string" && posterSrc.startsWith("data:")) ? `src="${escHtml(posterSrc)}"${posterSrcset ? ` srcset="${escHtml(posterSrcset)}" sizes="(max-width: 639px) 100vw, (max-width: 1023px) 50vw, 480px"` : ""}` : `src="${LAZY_IMG_PX}" data-src="${escHtml(posterSrc)}"${posterSrcset ? ` data-srcset="${escHtml(posterSrcset)}" data-sizes="(max-width: 639px) 100vw, (max-width: 1023px) 50vw, 480px"` : ""}`} alt="${safeTitle}"${posterDimAttrs} loading="lazy" decoding="async" referrerpolicy="no-referrer"${isShort ? ' style="object-fit:contain;object-position:center;background:#3E2A1E;"' : ""} data-fallback-src="${escHtml(posterFallback)}">
+              ${posterImgHtml}
               ${demoPill}
               <span class="video-play-circle">${ICONS.playSolid}</span>
             </button>
@@ -2657,9 +2799,14 @@
         const durationSec = resolveDurationSec(item, index);
         const durationText = durationSec > 0 ? formatDuration(durationSec) : "";
 
-        const posterImgHtml = item.highRes && extractYouTubeThumbId(item.thumb)
-          ? `<img src="${escHtml(toYouTubeHdThumb(item.thumb, false))}" alt="${escHtml(item.title)}" width="1280" height="720" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(toYouTubeFallbackThumb(item.thumb, false))}" data-fallback-src-2="${escHtml(fallback)}">`
-          : renderMediaImg(toYouTubeMqThumb(item.thumb), fallback, item.title);
+        const posterImgHtml = renderYouTubeThumbImg({
+          source: item.thumb || fallback,
+          fallback,
+          alt: item.title,
+          width: 480,
+          height: 270,
+          loading: "lazy"
+        });
 
         return `
           <a href="${escHtml(route)}" class="poster-card reveal" style="transition-delay:${delay}ms">
@@ -2694,19 +2841,23 @@
           ? book.fit
           : (showcaseMeta && showcaseMeta.fit === "vertical" ? "vertical" : "landscape");
         const isVertical = fit === "vertical";
-        const hdThumb = book.thumb && extractYouTubeThumbId(book.thumb) ? toYouTubeHdThumb(book.thumb, isVertical) : book.thumb;
-        const rawThumb = hdThumb || fallback;
-        const thumb = safeLocal(rawThumb);
-        const safeFallback = safeLocal(fallback);
-        const midFallback = book.thumb && extractYouTubeThumbId(book.thumb) ? toYouTubeFallbackThumb(book.thumb, isVertical) : "";
-        const imgW = isVertical ? 1080 : 1280;
-        const imgH = isVertical ? 1920 : 720;
+        const imgW = isVertical ? 360 : 480;
+        const imgH = isVertical ? 480 : 270;
+        const seriesImgHtml = renderYouTubeThumbImg({
+          source: book.thumb || safeLocal(fallback),
+          fallback: safeLocal(fallback),
+          alt: book.title,
+          className: `exp-cf-img exp-cf-img--${fit}`,
+          width: imgW,
+          height: imgH,
+          loading: "lazy"
+        });
 
         return `
           <div class="series-card-slot series-card-slot--exp reveal" style="transition-delay:${delay}ms">
             <a href="${escHtml(route)}" class="exp-grid-card" aria-label="${escHtml(book.title)}${lessonLabel ? " — " + escHtml(lessonLabel) : ""}">
               <div class="exp-cf-card-inner exp-grid-card-inner">
-                <img class="exp-cf-img exp-cf-img--${escHtml(fit)}" src="${escHtml(thumb)}" alt="${escHtml(book.title)}" width="${imgW}" height="${imgH}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(midFallback || safeFallback)}"${midFallback ? ` data-fallback-src-2="${escHtml(safeFallback)}"` : ""}>
+                ${seriesImgHtml}
                 <div class="exp-cf-grad" aria-hidden="true"></div>
                 ${lessonLabel ? `<span class="exp-cf-badge">${escHtml(lessonLabel)}</span>` : ""}
                 <div class="exp-cf-overlay">
@@ -3343,13 +3494,11 @@
                     const descText = (Array.isArray(k.text) && k.text[0] && String(k.text[0]).trim()) || (k.date ? formatGregorian(k.date) : "");
                     const route = `#/khutab/${k.id}`;
                     const fallbackSrc = k.fallbackThumb || demoArt(k.seed || (101 + i), "wide");
-                    const kThumb = normalizeLocalImg(toYouTubeMqThumb(k.thumb || fallbackSrc));
-                    const kSrcset = getYouTubeThumbSrcset(kThumb);
                     return `
                       <article class="khutba-cf-card${i === 0 ? " is-active" : ""}" data-khutba-cf-slide="${i}" role="group" aria-label="الخطبة ${i + 1} من ${DATA.khutab.length}"${i === 0 ? "" : " inert"}>
                         <div class="khutba-cf-media">
                           <a href="${route}" class="khutba-cf-thumb" aria-label="شاهد الخطبة: ${escHtml(k.title)}"${i === 0 ? "" : " tabindex=\"-1\""}>
-                            <img src="${escHtml(kThumb)}"${kSrcset ? ` srcset="${escHtml(kSrcset)}" sizes="(max-width: 639px) 80vw, 340px"` : ""} alt="${escHtml(k.title)}" width="320" height="180" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(fallbackSrc)}">
+                            ${renderYouTubeThumbImg({ source: k.thumb || fallbackSrc, fallback: fallbackSrc, alt: k.title, width: 480, height: 270, loading: "lazy" })}
                             <span class="khutba-cf-play" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
                           </a>
                         </div>
@@ -3615,7 +3764,7 @@
           <article class="${cls}"${styleAttr} data-card-route="${escHtml(route)}">
             <div class="lesson-card-media">
               <div class="lesson-card-media-frame">
-                ${media.isShort ? `<img src="${escHtml(media.thumb || resolvedFallback)}" alt="${escHtml(media.title || "")}" width="320" height="180" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="object-fit:contain;object-position:center;background:#3E2A1E;transform:none;" data-fallback-src="${escHtml(resolvedFallback)}">` : renderMediaImg(toYouTubeMqThumb(media.thumb), resolvedFallback, "")}
+                ${renderYouTubeThumbImg({ source: media.thumb || resolvedFallback, fallback: resolvedFallback, alt: media.isShort ? (media.title || "") : "", width: 480, height: 270, loading: "lazy", style: media.isShort ? "object-fit:contain;object-position:center;background:#3E2A1E;transform:none;" : "" })}
               </div>
               <span class="lesson-card-play" aria-hidden="true">${ICONS.playSolid}</span>
             </div>
@@ -3924,10 +4073,10 @@
         const parsedPage = Math.max(1, Number.parseInt(pageParam, 10) || 1);
         const breadcrumbs = [{ label: "الرئيسية", route: "#/" }, { label: "شروحات الكتب" }];
         const extraRow = [
-          { id: 5, seed: 305, title: "كتاب فقه السنة .. الحلقة 22", badge: "درس", thumb: "https://i.ytimg.com/vi_webp/4yOpoMssHuc/mqdefault.webp", route: "#/book-explanations/3/3", fit: "landscape" },
-          { id: 6, seed: 306, title: "كتاب لمعة الاعتقاد الحلقة (١٥)", badge: "درس", thumb: "https://i.ytimg.com/vi_webp/c-vgQZixzm4/mqdefault.webp", route: "#/book-explanations/2", fit: "landscape" },
-          { id: 7, seed: 307, title: "كتاب فقه السنة .. الحلقة 12", badge: "درس", thumb: "https://i.ytimg.com/vi_webp/9dyw_V0rf2s/mqdefault.webp", route: "#/book-explanations/4/2", fit: "landscape" },
-          { id: 8, seed: 308, title: "كتاب فقه السنة .. الحلقة 11", badge: "درس", thumb: "https://i.ytimg.com/vi_webp/vMv2-mstRno/mqdefault.webp", route: "#/book-explanations/4/3", fit: "landscape" }
+          { id: 5, seed: 305, title: "كتاب فقه السنة .. الحلقة 22", badge: "درس", thumb: getYouTubeThumbUrl("4yOpoMssHuc"), route: "#/book-explanations/3/3", fit: "landscape" },
+          { id: 6, seed: 306, title: "كتاب لمعة الاعتقاد الحلقة (١٥)", badge: "درس", thumb: getYouTubeThumbUrl("c-vgQZixzm4"), route: "#/book-explanations/2", fit: "landscape" },
+          { id: 7, seed: 307, title: "كتاب فقه السنة .. الحلقة 12", badge: "درس", thumb: getYouTubeThumbUrl("9dyw_V0rf2s"), route: "#/book-explanations/4/2", fit: "landscape" },
+          { id: 8, seed: 308, title: "كتاب فقه السنة .. الحلقة 11", badge: "درس", thumb: getYouTubeThumbUrl("vMv2-mstRno"), route: "#/book-explanations/4/3", fit: "landscape" }
         ];
         const allItems = [...DATA.explanationBooks, ...extraRow];
         return {
@@ -4438,17 +4587,22 @@
           ? formatArabicCount(count, { one: "فيديو واحد", two: "فيديوان", few: "فيديوهات", many: "فيديو" })
           : "";
         const baseCover = pl.cover || pl.thumb || fallback;
-        const hasCoverVideoId = typeof pl.coverVideoId === "string" && pl.coverVideoId.trim().length > 0;
-        const rawImgSrc = pl.realCover ? pl.realCover : (hasCoverVideoId ? `https://i.ytimg.com/vi_webp/${encodeURIComponent(pl.coverVideoId.trim())}/maxresdefault.webp` : baseCover);
-        const isYtThumb = Boolean(extractYouTubeThumbId(rawImgSrc));
-        const imgSrc = isYtThumb ? toYouTubeHdThumb(rawImgSrc, false) : rawImgSrc;
-        const midFallback = isYtThumb ? toYouTubeFallbackThumb(rawImgSrc, false) : "";
-        const imgFallback = (pl.realCover || hasCoverVideoId) ? baseCover : fallback;
+        const coverVideoId = getSeriesCoverVideoId(pl);
+        const seriesCoverSource = coverVideoId || pl.realCover || baseCover;
+        const seriesImgHtml = renderYouTubeThumbImg({
+          source: seriesCoverSource,
+          localCover: baseCover,
+          fallback,
+          alt: pl.title,
+          width: 480,
+          height: 270,
+          loading: "lazy"
+        });
         return `
           <div class="series-card-slot reveal" style="transition-delay:${delay}ms" data-cat="${escHtml(pl.categoryId)}">
             <a href="${escHtml(route)}" class="series-card">
               <div class="series-card-media">
-                <img src="${escHtml(imgSrc)}" alt="${escHtml(pl.title)}" width="${isYtThumb ? 1280 : 320}" height="${isYtThumb ? 720 : 180}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(midFallback || imgFallback)}"${midFallback ? ` data-fallback-src-2="${escHtml(imgFallback)}"` : ""}>
+                ${seriesImgHtml}
                 ${countLabel ? `<span class="series-card-chip">${escHtml(countLabel)}</span>` : ""}
               </div>
               <div class="series-card-body">
@@ -4466,22 +4620,28 @@
         const delay = Math.min(index, 5) * 80;
         const route = `#/selections/${playlistId}/${video.id}`;
         const resolvedFallback = video.fallbackThumb || demoArt(video.seed || (1000 + index + 1), "arch");
-        const thumbUrl = toYouTubeMqThumb(video.isReal ? (video.thumbnail || video.thumb || resolvedFallback) : (video.thumb || resolvedFallback));
-        const thumbSrcset = getYouTubeThumbSrcset(thumbUrl);
+        const videoSource = video.youtubeId || video.video || (video.isReal ? (video.thumbnail || video.thumb || "") : (video.thumb || ""));
         const resolvedDurationSec = video.isReal ? (video.durationSec > 0 ? video.durationSec : 0) : resolveDurationSec(video, index);
         const durationText = video.isReal ? (video.duration || (resolvedDurationSec > 0 ? formatDuration(resolvedDurationSec) : "")) : (resolvedDurationSec > 0 ? formatDuration(resolvedDurationSec) : (video.duration && video.duration !== "—" ? video.duration : ""));
         const dateText = formatGregorian(video.date);
-        const fbAttrs = `data-fallback-src="${escHtml(resolvedFallback)}"`;
-        const imgW = video.isStaticThumb ? "480" : "320";
-        const imgH = video.isStaticThumb ? "270" : "180";
-        const imgStyleAttr = video.isStaticThumb ? (video.isShort ? ' style="width:100%;aspect-ratio:16/9;object-fit:contain;object-position:center;background:#3E2A1E;transform:none;"' : ' style="width:100%;aspect-ratio:16/9;object-fit:cover;object-position:center;"') : "";
+        const imgStyle = video.isStaticThumb ? (video.isShort ? "width:100%;aspect-ratio:16/9;object-fit:contain;object-position:center;background:#3E2A1E;transform:none;" : "width:100%;aspect-ratio:16/9;object-fit:cover;object-position:center;") : "";
+        const videoImgHtml = renderYouTubeThumbImg({
+          source: videoSource || resolvedFallback,
+          localCover: video.fallbackThumb || "",
+          fallback: resolvedFallback,
+          alt: video.title,
+          width: 480,
+          height: 270,
+          loading: "lazy",
+          style: imgStyle
+        });
         const shareAttrs = (video.isReal && video.youtubeId) ? ` data-share-url="${escHtml((video.isShort ? "https://www.youtube.com/shorts/" : "https://www.youtube.com/watch?v=") + video.youtubeId)}" data-share-title="${escHtml(video.title)}"` : "";
         return `
           <a href="${escHtml(route)}" class="lesson-vcard reveal" style="transition-delay:${delay}ms">
             <div class="lesson-vcard-media">
               <div class="lesson-vcard-media-frame">
                 <div class="lesson-vcard-img-wrap">
-                  <img src="${escHtml(thumbUrl)}"${thumbSrcset ? ` srcset="${escHtml(thumbSrcset)}" sizes="(max-width: 639px) 100vw, (max-width: 1023px) 50vw, 268px"` : ""} alt="${escHtml(video.title)}" width="${imgW}" height="${imgH}" loading="lazy" decoding="async" referrerpolicy="no-referrer"${imgStyleAttr} ${fbAttrs}>
+                  ${videoImgHtml}
                 </div>
                 <span class="lesson-vcard-play" aria-hidden="true">${ICONS.playSolid}</span>
                 ${durationText ? `<span class="lesson-vcard-duration"><span class="clock-icon" aria-hidden="true">${ICONS.clock}</span><span>${escHtml(durationText)}</span></span>` : ""}
@@ -4661,7 +4821,7 @@
               { label: "القسم", value: "مختارات" }
             ],
             shareRoute: `/selections/${playlist.id}/${video.id}`,
-            mediaHtml: video.isStaticThumb ? `<div class="detail-media-box"><img src="${escHtml(video.thumbnail || video.thumb)}" alt="${escHtml(video.title)}" width="480" height="270" decoding="async" referrerpolicy="no-referrer" style="width:100%;height:100%;aspect-ratio:16/9;${video.isShort ? "object-fit:contain;object-position:center;background:#3E2A1E;" : "object-fit:cover;object-position:center;"}" data-fallback-src="${escHtml(video.fallbackThumb)}"></div>` : `<div class="detail-media-box">${renderMediaImg(video.thumb, video.fallbackThumb, video.title)}</div>`,
+            mediaHtml: `<div class="detail-media-box">${renderYouTubeThumbImg({ source: video.youtubeId || video.video || video.thumbnail || video.thumb, fallback: video.fallbackThumb, alt: video.title, width: 480, height: 270, loading: "lazy", style: `width:100%;height:100%;aspect-ratio:16/9;${video.isShort ? "object-fit:contain;object-position:center;background:#3E2A1E;" : "object-fit:cover;object-position:center;"}` })}</div>`,
             primaryMediaHtml: embedHtml,
             textTitle: (video.description && video.description.trim()) ? "وصف الفيديو" : "", paragraphs: (video.description && video.description.trim()) ? [video.description] : [],
             asideTitle: "المزيد من هذه القائمة",
@@ -6083,9 +6243,9 @@ const EXP_SHOWCASE_ITEMS = [
   { title: "كتاب فقه السنة .. الحلقة 23", badge: "٤ دروس", bookIndex: 1, fit: "landscape" },
   { title: "من ضمن اسم الله الأعظم", badge: "٤ دروس", bookIndex: 2, fit: "vertical" },
   { title: "تقرأ الفاتحة 40 مرة يومياً", badge: "٤ دروس", bookIndex: 3, fit: "vertical" },
-  { title: "كتاب فقه السنة .. الحلقة 22", badge: "درس", thumb: "https://i.ytimg.com/vi_webp/4yOpoMssHuc/mqdefault.webp", route: "#/book-explanations/2", fit: "landscape" },
-  { title: "كتاب لمعة الاعتقاد الحلقة (١٥)", badge: "درس", thumb: "https://i.ytimg.com/vi_webp/c-vgQZixzm4/mqdefault.webp", route: "#/book-explanations", fit: "landscape" },
-  { title: "كتاب فقه السنة .. الحلقة 12", badge: "درس", thumb: "https://i.ytimg.com/vi_webp/9dyw_V0rf2s/mqdefault.webp", route: "#/book-explanations/2", fit: "landscape" }
+  { title: "كتاب فقه السنة .. الحلقة 22", badge: "درس", thumb: getYouTubeThumbUrl("4yOpoMssHuc"), route: "#/book-explanations/2", fit: "landscape" },
+  { title: "كتاب لمعة الاعتقاد الحلقة (١٥)", badge: "درس", thumb: getYouTubeThumbUrl("c-vgQZixzm4"), route: "#/book-explanations", fit: "landscape" },
+  { title: "كتاب فقه السنة .. الحلقة 12", badge: "درس", thumb: getYouTubeThumbUrl("9dyw_V0rf2s"), route: "#/book-explanations/2", fit: "landscape" }
 ];
 function getExpShowcaseItems() {
   const base = (typeof DATA !== "undefined" && Array.isArray(DATA.explanationBooks)) ? DATA.explanationBooks : [];
@@ -6107,8 +6267,8 @@ function getExpShowcaseItems() {
     const fallback = b.fallbackThumb || demoArt(b.seed || (301 + i), "book");
     const isVert = entry.fit === "vertical";
     const sourceThumb = entry.thumb || b.thumb;
-    const rawThumb = (typeof toYouTubeHdThumb === "function" ? toYouTubeHdThumb(sourceThumb, isVert) : sourceThumb) || fallback;
-    const ytFallback = typeof toYouTubeFallbackThumb === "function" ? toYouTubeFallbackThumb(sourceThumb, isVert) : "";
+    const rawThumb = (typeof toYouTubeHdThumb === "function" ? toYouTubeHdThumb(sourceThumb) : sourceThumb) || fallback;
+    const ytFallback = typeof toYouTubeFallbackThumb === "function" ? toYouTubeFallbackThumb(sourceThumb) : "";
     const thumb = safeLocal(rawThumb);
     const id = b.id || (i + 1);
     return {
@@ -6129,13 +6289,21 @@ function renderExplanationShowcase() {
   const items = getExpShowcaseItems();
   const cardsHtml = items.map((it, i) => {
     const isVert = it.fit === "vertical";
-    const imgW = isVert ? 1080 : 1280;
-    const imgH = isVert ? 1920 : 720;
-    const fb2Attr = it.fallback2 ? ` data-fallback-src-2="${escHtml(it.fallback2)}"` : "";
+    const imgW = isVert ? 360 : 480;
+    const imgH = isVert ? 480 : 270;
+    const cardImgHtml = renderYouTubeThumbImg({
+      source: it.thumb || it.fallback,
+      fallback: it.fallback2 || it.fallback,
+      alt: it.title,
+      className: `exp-cf-img exp-cf-img--${it.fit || "landscape"}`,
+      width: imgW,
+      height: imgH,
+      loading: "lazy"
+    });
     return `
     <article class="exp-cf-card${it.placeholder ? " is-placeholder" : ""}${i === 0 ? " is-active" : ""}" data-exp-slide="${i}" data-exp-id="${escHtml(String(it.id))}" data-exp-route="${escHtml(it.route)}" data-exp-title="${escHtml(it.title)}" data-exp-badge="${escHtml(it.badge)}" data-exp-desc="${escHtml(it.desc)}" data-exp-thumb="${escHtml(it.thumb)}" data-exp-fallback="${escHtml(it.fallback)}" data-exp-fallback-2="${escHtml(it.fallback2 || "")}" data-exp-fit="${escHtml(it.fit || "landscape")}" data-exp-placeholder="${it.placeholder ? "1" : "0"}" role="group" tabindex="${i === 0 ? "0" : "-1"}" aria-label="السلسلة ${i + 1} من ${items.length}: ${escHtml(it.title)}"${i === 0 ? "" : " inert"}>
       <div class="exp-cf-card-inner">
-        <img class="exp-cf-img exp-cf-img--${escHtml(it.fit || "landscape")}" src="${escHtml(it.thumb)}" alt="${escHtml(it.title)}" width="${imgW}" height="${imgH}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(it.fallback)}"${fb2Attr}>
+        ${cardImgHtml}
         <div class="exp-cf-grad" aria-hidden="true"></div>
         ${it.badge ? `<span class="exp-cf-badge">${escHtml(it.badge)}</span>` : ""}
         <div class="exp-cf-overlay">
@@ -6457,7 +6625,7 @@ function initExplanationShowcase(root) {
           <button type="button" class="exp-modal-close" data-exp-close aria-label="إغلاق">×</button>
           <div class="exp-modal-card-slot">
             <div class="exp-modal-cover${isPlaceholder ? " is-placeholder" : ""}">
-              <img class="exp-cf-img exp-cf-img--${escHtml(fit)}" src="${escHtml(thumb)}" alt="${escHtml(title)}" width="${fit === "vertical" ? 1080 : 1280}" height="${fit === "vertical" ? 1920 : 720}" loading="eager" decoding="async" referrerpolicy="no-referrer" data-fallback-src="${escHtml(fallback)}"${fallback2 ? ` data-fallback-src-2="${escHtml(fallback2)}"` : ""}>
+              ${renderYouTubeThumbImg({ source: thumb || fallback, fallback: fallback2 || fallback, alt: title, className: `exp-cf-img exp-cf-img--${fit}`, width: fit === "vertical" ? 360 : 480, height: fit === "vertical" ? 480 : 270, loading: "eager" })}
               <div class="exp-cf-grad" aria-hidden="true"></div>
               ${badge ? `<span class="exp-cf-badge">${escHtml(badge)}</span>` : ""}
               <div class="exp-cf-overlay">
